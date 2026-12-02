@@ -4,13 +4,20 @@ import argparse
 import sys
 from pathlib import Path
 
-from storage import DEFAULT_DB, import_json, load_tasks, save_tasks
+from storage import (
+    add_task_db,
+    delete_task_db,
+    get_default_db,
+    get_task_db,
+    import_json,
+    load_tasks,
+    update_task_db,
+)
 from tasks import (
     PRIORITIES,
     Task,
-    add_task,
+    build_task,
     complete_task,
-    delete_task,
     edit_task,
     filter_tasks,
     format_task,
@@ -44,9 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--db",
         type=Path,
-        default=DEFAULT_DB,
+        default=None,
         metavar="RUTA",
-        help="Base SQLite donde guardar las tareas (por defecto: tasks.db).",
+        help=(
+            "Base SQLite donde guardar las tareas "
+            "(por defecto: TASK_CLI_DB o ~/.local/share/task-cli/tasks.db)."
+        ),
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="COMANDO")
@@ -85,33 +95,37 @@ def build_parser() -> argparse.ArgumentParser:
     import_parser.add_argument(
         "json_path", type=Path, metavar="TASKS_JSON", help="Archivo JSON de origen"
     )
+    import_parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Reemplaza las tareas existentes en lugar de combinarlas",
+    )
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    db_path: Path = args.db if args.db is not None else get_default_db()
 
     try:
         if args.command == "import":
-            count = import_json(args.json_path, args.db)
-            print(f"{count} tarea(s) importadas en {args.db}.")
+            count = import_json(args.json_path, db_path, replace=args.replace)
+            print(f"{count} tarea(s) importadas en {db_path}.")
             return 0
 
-        tasks = load_tasks(args.db)
-
         if args.command == "add":
-            task = add_task(
-                tasks,
+            new_task = build_task(
                 args.title,
                 priority=args.priority,
                 tags=args.tags,
                 due_date=args.due,
             )
-            save_tasks(tasks, args.db)
+            task = add_task_db(new_task, db_path)
             print(f"Tarea añadida: #{task.id} {task.title}")
 
         elif args.command == "list":
+            tasks = load_tasks(db_path)
             visible = filter_tasks(
                 tasks,
                 pending=args.pending,
@@ -127,8 +141,9 @@ def main(argv: list[str] | None = None) -> int:
                 print_tasks(visible)
 
         elif args.command == "edit":
+            existing = get_task_db(args.id, db_path)
             task = edit_task(
-                tasks,
+                [existing],
                 args.id,
                 title=args.title,
                 priority=args.priority,
@@ -137,17 +152,17 @@ def main(argv: list[str] | None = None) -> int:
                 due_date=args.due,
                 clear_due=args.no_due,
             )
-            save_tasks(tasks, args.db)
+            update_task_db(task, db_path)
             print(f"Tarea #{task.id} actualizada: {format_task(task)}")
 
         elif args.command == "done":
-            task = complete_task(tasks, args.id)
-            save_tasks(tasks, args.db)
+            existing = get_task_db(args.id, db_path)
+            task = complete_task([existing], args.id)
+            update_task_db(task, db_path)
             print(f"Tarea #{task.id} completada.")
 
         elif args.command == "delete":
-            task = delete_task(tasks, args.id)
-            save_tasks(tasks, args.db)
+            task = delete_task_db(args.id, db_path)
             print(f"Tarea #{task.id} eliminada: {task.title}")
 
     except (ValueError, LookupError) as exc:

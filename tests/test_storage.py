@@ -2,7 +2,17 @@
 
 import pytest
 
-from storage import import_json, load_tasks, open_db, save_tasks
+from storage import (
+    add_task_db,
+    delete_task_db,
+    get_default_db,
+    get_task_db,
+    import_json,
+    load_tasks,
+    open_db,
+    save_tasks,
+    update_task_db,
+)
 from tasks import Task
 
 
@@ -109,3 +119,130 @@ def test_import_json_corrupt_file_raises(tmp_path):
 
     with pytest.raises(ValueError, match="JSON válido"):
         import_json(json_path, tmp_path / "tasks.db")
+
+
+def test_default_db_uses_xdg_data_home_and_task_cli_db_override(tmp_path, monkeypatch):
+    monkeypatch.delenv("TASK_CLI_DB", raising=False)
+    xdg_dir = tmp_path / "xdg-data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_dir))
+
+    assert get_default_db() == xdg_dir / "task-cli" / "tasks.db"
+
+    custom_db = tmp_path / "custom" / "mis-tareas.db"
+    monkeypatch.setenv("TASK_CLI_DB", str(custom_db))
+
+    assert get_default_db() == custom_db
+
+
+def test_default_db_falls_back_to_local_share_when_xdg_unset(tmp_path, monkeypatch):
+    monkeypatch.delenv("TASK_CLI_DB", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    assert get_default_db() == tmp_path / ".local" / "share" / "task-cli" / "tasks.db"
+
+
+def test_open_db_creates_parent_directories_only_on_write(tmp_path):
+    db_path = tmp_path / "anidada" / "sub" / "tasks.db"
+
+    assert load_tasks(db_path) == []
+    assert not db_path.parent.exists()
+
+    created = add_task_db(Task(id=0, title="Crear directorio"), db_path)
+
+    assert created.id == 1
+    assert db_path.exists()
+
+
+def test_open_db_raises_when_parent_is_not_a_directory(tmp_path):
+    not_a_dir = tmp_path / "archivo.txt"
+    not_a_dir.write_text("hola", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="No se pudo abrir la base"):
+        add_task_db(Task(id=0, title="Fallar"), not_a_dir / "tasks.db")
+
+
+def test_crud_autoincrement_does_not_recycle_deleted_ids(tmp_path):
+    db_path = tmp_path / "tasks.db"
+
+    first = add_task_db(Task(id=0, title="Primera"), db_path)
+    second = add_task_db(Task(id=0, title="Segunda"), db_path)
+    assert (first.id, second.id) == (1, 2)
+
+    second.title = "Segunda editada"
+    second.done = True
+    update_task_db(second, db_path)
+    assert get_task_db(2, db_path).title == "Segunda editada"
+    assert get_task_db(2, db_path).done is True
+
+    removed = delete_task_db(2, db_path)
+    assert removed.id == 2
+    assert removed.title == "Segunda editada"
+
+    third = add_task_db(Task(id=0, title="Tercera"), db_path)
+    assert third.id == 3
+    assert [task.id for task in load_tasks(db_path)] == [1, 3]
+
+
+def test_crud_missing_task_raises_lookup_error(tmp_path):
+    db_path = tmp_path / "tasks.db"
+
+    with pytest.raises(LookupError, match="#99"):
+        get_task_db(99, db_path)
+    with pytest.raises(LookupError, match="#99"):
+        update_task_db(Task(id=99, title="Fantasma"), db_path)
+    with pytest.raises(LookupError, match="#99"):
+        delete_task_db(99, db_path)
+    assert not db_path.exists()
+
+
+def test_import_json_merges_by_default_without_deleting_existing_tasks(tmp_path):
+    db_path = tmp_path / "tasks.db"
+    add_task_db(Task(id=0, title="Existente"), db_path)
+
+    json_path = tmp_path / "tasks.json"
+    json_path.write_text(
+        '[{"id": 1, "title": "Importada 1", "done": false, "created_at": "2026-10-19T07:11:16"},'
+        ' {"id": 2, "title": "Importada 2", "done": true, "created_at": "2026-10-19T08:00:00"}]',
+        encoding="utf-8",
+    )
+
+    count = import_json(json_path, db_path)
+    tasks = load_tasks(db_path)
+
+    assert count == 2
+    assert [task.title for task in tasks] == ["Existente", "Importada 1", "Importada 2"]
+    assert [task.id for task in tasks] == [1, 2, 3]
+
+
+def test_import_json_replace_overwrites_existing_tasks(tmp_path):
+    db_path = tmp_path / "tasks.db"
+    add_task_db(Task(id=0, title="Existente"), db_path)
+
+    json_path = tmp_path / "tasks.json"
+    json_path.write_text(
+        '[{"id": 10, "title": "Reemplazo", "done": false, "created_at": "2026-10-19T07:11:16"}]',
+        encoding="utf-8",
+    )
+
+    count = import_json(json_path, db_path, replace=True)
+    tasks = load_tasks(db_path)
+
+    assert count == 1
+    assert [(task.id, task.title) for task in tasks] == [(10, "Reemplazo")]
+
+
+def test_import_json_replace_rejects_duplicate_ids_without_wiping_db(tmp_path):
+    db_path = tmp_path / "tasks.db"
+    add_task_db(Task(id=0, title="Existente"), db_path)
+
+    json_path = tmp_path / "dups.json"
+    json_path.write_text(
+        '[{"id": 1, "title": "A"}, {"id": 1, "title": "B"}]',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="IDs duplicados"):
+        import_json(json_path, db_path, replace=True)
+
+    assert [task.title for task in load_tasks(db_path)] == ["Existente"]

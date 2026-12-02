@@ -9,10 +9,10 @@ de JavaScript.
 - Tareas con prioridad (`low` / `normal` / `high`), etiquetas y fecha límite
 - `list` con filtros combinables: `--pending`, `--overdue`, `--tag`, `--priority`
 - `edit` para modificar solo los campos que indiques
-- Persistencia en SQLite, con `import` para migrar un `tasks.json` viejo
+- Persistencia en SQLite con CRUD puntual (`AUTOINCREMENT`), ruta XDG e `import` no destructivo (merge por defecto o `--replace`)
 - Colores en terminal (verde = completada, rojo = vencida) que se desactivan
   solos cuando la salida no es una terminal
-- 43 tests con pytest, más ruff y mypy en modo estricto
+- 62 tests con pytest, más ruff y mypy en modo estricto
 
 ## Requisitos
 
@@ -61,25 +61,35 @@ Si instalaste con `-e ".[dev]"`, también tenés el comando `task`:
 task list --pending
 ```
 
+Nota sobre fechas: `--due` exige siempre formato `YYYY-MM-DD` (tanto en `add`
+como en `edit`; una cadena vacía `--due ""` devuelve error). Para quitar una
+fecha límite existente, usá `edit <id> --no-due`. Las tareas completadas dejan
+de mostrar etiquetas de vencimiento.
+
 ### Base de datos
 
-Por defecto `tasks.db`, junto al código. Se puede usar otra con `--db`, siempre
-**antes** del subcomando:
+Por defecto la base se guarda siguiendo XDG en
+`${XDG_DATA_HOME:-~/.local/share}/task-cli/tasks.db` (el directorio padre se
+crea automáticamente al escribir). También podés definir la variable de entorno
+`TASK_CLI_DB` o pasar `--db`, siempre **antes** del subcomando:
 
 ```bash
+TASK_CLI_DB=/tmp/otras.db python main.py add "Probar variable de entorno"
 python main.py --db /tmp/otras.db add "Probar otra base"
 ```
 
-Migración desde la versión anterior en JSON:
+Migración desde la versión anterior en JSON (por defecto combina sin borrar las
+tareas existentes; usá `--replace` para reemplazar toda la base):
 
 ```bash
 python main.py import tasks.json
+python main.py import tasks.json --replace
 ```
 
 ## Tests y calidad
 
 ```bash
-pytest                 # 43 tests
+pytest                 # 62 tests
 ruff check .           # lint
 ruff format --check .  # formato
 mypy .                 # tipos, en modo estricto
@@ -91,8 +101,8 @@ mypy .                 # tipos, en modo estricto
 |---|---|
 | `main.py` | CLI: parsea argumentos, imprime y decide el código de salida |
 | `tasks.py` | Lógica pura: `Task`, añadir, editar, completar, eliminar, filtrar, formatear |
-| `storage.py` | SQLite: esquema, cargar, guardar e importar desde JSON |
-| `tests/` | 43 tests: lógica (`test_tasks.py`), persistencia (`test_storage.py`) y CLI (`test_cli.py`) |
+| `storage.py` | SQLite: esquema `AUTOINCREMENT`, ruta XDG, CRUD puntual e importación JSON |
+| `tests/` | 62 tests: lógica (`test_tasks.py`), persistencia (`test_storage.py`) y CLI (`test_cli.py`) |
 | `pyproject.toml` | Empaquetado y configuración de pytest, ruff y mypy |
 | `.github/workflows/ci.yml` | CI: lint, formato, tipos y tests en Python 3.10, 3.13 y 3.14 |
 

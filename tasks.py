@@ -90,6 +90,24 @@ def parse_due_date(value: str) -> str:
         raise ValueError(f"Fecha inválida: {value!r}. Formato esperado: YYYY-MM-DD.") from exc
 
 
+def build_task(
+    title: str,
+    *,
+    task_id: int = 0,
+    priority: str = "normal",
+    tags: Iterable[str] | str | None = None,
+    due_date: str | None = None,
+) -> Task:
+    """Construye y valida una tarea nueva sin mutar ninguna lista."""
+    return Task(
+        id=task_id,
+        title=title,
+        priority=priority,
+        tags=normalize_tags(tags),
+        due_date=parse_due_date(due_date) if due_date is not None else None,
+    )
+
+
 def add_task(
     tasks: list[Task],
     title: str,
@@ -98,17 +116,13 @@ def add_task(
     tags: Iterable[str] | str | None = None,
     due_date: str | None = None,
 ) -> Task:
-    clean_title = title.strip()
-    if not clean_title:
-        raise ValueError("El título no puede estar vacío.")
-
     new_id = max((task.id for task in tasks), default=0) + 1
-    task = Task(
-        id=new_id,
-        title=clean_title,
+    task = build_task(
+        title,
+        task_id=new_id,
         priority=priority,
-        tags=normalize_tags(tags),
-        due_date=parse_due_date(due_date) if due_date else None,
+        tags=tags,
+        due_date=due_date,
     )
     tasks.append(task)
     return task
@@ -155,31 +169,42 @@ def edit_task(
     ):
         raise ValueError("No indicaste ningún cambio. Mirá: python main.py edit --help")
 
+    if clear_due and due_date is not None:
+        raise ValueError("No podés usar --due y --no-due al mismo tiempo.")
+
     task = find_task(tasks, task_id)
 
+    new_title = task.title
     if title is not None:
         clean_title = title.strip()
         if not clean_title:
             raise ValueError("El título no puede estar vacío.")
-        task.title = clean_title
+        new_title = clean_title
 
+    new_priority = task.priority
     if priority is not None:
-        task.priority = Task(id=task.id, title=task.title, priority=priority).priority
+        if priority not in PRIORITIES:
+            raise ValueError(
+                f"Prioridad inválida: {priority!r}. Opciones: {', '.join(PRIORITIES)}."
+            )
+        new_priority = priority
 
+    new_tags = list(task.tags)
     if tags is not None:
-        task.tags = normalize_tags(tags)
-
+        new_tags = normalize_tags(tags)
     if add_tag is not None:
-        task.tags = normalize_tags([*task.tags, add_tag])
+        new_tags = normalize_tags([*new_tags, add_tag])
 
-    if clear_due and due_date is not None:
-        raise ValueError("No podés usar --due y --no-due al mismo tiempo.")
-
+    new_due_date = task.due_date
     if clear_due:
-        task.due_date = None
+        new_due_date = None
+    elif due_date is not None:
+        new_due_date = parse_due_date(due_date)
 
-    if due_date is not None:
-        task.due_date = parse_due_date(due_date)
+    task.title = new_title
+    task.priority = new_priority
+    task.tags = new_tags
+    task.due_date = new_due_date
 
     return task
 
@@ -219,7 +244,7 @@ def format_task(task: Task, today: date | None = None) -> str:
     line = f"[{mark}] {task.id:<3} {task.title} ({task.created_at[:10]})"
     if task.priority != "normal":
         line += f"  !{task.priority}"
-    if task.due_date:
+    if task.due_date and not task.done:
         label = "vencida" if is_overdue(task, today) else "vence"
         line += f"  ({label} {task.due_date})"
     if task.tags:

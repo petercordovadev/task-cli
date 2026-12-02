@@ -69,6 +69,17 @@ def test_add_task_rejects_bad_due_date():
         add_task([], "Comprar pan", due_date="01/11/2026")
 
 
+@pytest.mark.parametrize("empty_due", ["", "   "])
+def test_add_and_edit_reject_empty_due_date_consistently(empty_due):
+    with pytest.raises(ValueError, match="Fecha inválida"):
+        add_task([], "Comprar pan", due_date=empty_due)
+
+    tasks = [add_task([], "Comprar pan", due_date="2026-11-01")]
+    with pytest.raises(ValueError, match="Fecha inválida"):
+        edit_task(tasks, 1, due_date=empty_due)
+    assert tasks[0].due_date == "2026-11-01"
+
+
 def test_normalize_tags_accepts_a_comma_separated_string():
     assert normalize_tags("Casa, compras ") == ["casa", "compras"]
     assert normalize_tags(None) == []
@@ -141,6 +152,52 @@ def test_edit_task_rejects_empty_title():
         edit_task(tasks, 1, title="   ")
 
 
+def test_edit_task_does_not_partially_mutate_on_validation_error():
+    tasks = [
+        add_task(
+            [],
+            "Comprar pan",
+            priority="low",
+            tags=["casa"],
+            due_date="2026-11-01",
+        )
+    ]
+
+    with pytest.raises(ValueError, match="Fecha inválida"):
+        edit_task(
+            tasks,
+            1,
+            title="Nuevo título",
+            priority="high",
+            tags="trabajo",
+            add_tag="urgente",
+            due_date="no-es-fecha",
+        )
+
+    assert tasks[0].title == "Comprar pan"
+    assert tasks[0].priority == "low"
+    assert tasks[0].tags == ["casa"]
+    assert tasks[0].due_date == "2026-11-01"
+
+    with pytest.raises(ValueError, match="Prioridad inválida"):
+        edit_task(tasks, 1, title="Otro título", priority="urgent")
+
+    assert tasks[0].title == "Comprar pan"
+    assert tasks[0].priority == "low"
+
+    with pytest.raises(ValueError, match="--due y --no-due"):
+        edit_task(
+            tasks,
+            1,
+            title="Otro título",
+            due_date="2026-12-01",
+            clear_due=True,
+        )
+
+    assert tasks[0].title == "Comprar pan"
+    assert tasks[0].due_date == "2026-11-01"
+
+
 def test_is_overdue_only_for_pending_tasks_with_past_due():
     overdue = Task(id=1, title="Atrasada", due_date=YESTERDAY.isoformat())
     future = Task(id=2, title="Futura", due_date=TOMORROW.isoformat())
@@ -198,3 +255,27 @@ def test_format_task_shows_priority_tags_and_overdue_due_date():
     assert "!high" in line
     assert "#casa" in line
     assert "vencida" in line
+
+
+def test_format_task_omits_due_label_when_done_with_past_or_future_due():
+    past_done = Task(
+        id=8,
+        title="Hecha tarde",
+        done=True,
+        due_date=YESTERDAY.isoformat(),
+    )
+    future_done = Task(
+        id=9,
+        title="Hecha temprano",
+        done=True,
+        due_date=TOMORROW.isoformat(),
+    )
+
+    past_line = format_task(past_done, TODAY)
+    future_line = format_task(future_done, TODAY)
+
+    assert "vence" not in past_line
+    assert "vencida" not in past_line
+    assert YESTERDAY.isoformat() not in past_line
+    assert "vence" not in future_line
+    assert "vencida" not in future_line
