@@ -69,8 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     edit_parser.add_argument("--priority", choices=PRIORITIES, help="Nueva prioridad")
     edit_parser.add_argument("--tags", help="Reemplaza las etiquetas: casa,compras")
     edit_parser.add_argument("--add-tag", dest="add_tag", help="Agrega una etiqueta")
-    edit_parser.add_argument("--due", metavar="YYYY-MM-DD", help="Nueva fecha límite")
-    edit_parser.add_argument(
+    due_group = edit_parser.add_mutually_exclusive_group()
+    due_group.add_argument("--due", metavar="YYYY-MM-DD", help="Nueva fecha límite")
+    due_group.add_argument(
         "--no-due", dest="no_due", action="store_true", help="Quita la fecha límite"
     )
 

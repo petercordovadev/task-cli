@@ -45,6 +45,8 @@ def open_db(path: Path = DEFAULT_DB) -> Iterator[sqlite3.Connection]:
 
 
 def load_tasks(path: Path = DEFAULT_DB) -> list[Task]:
+    if not path.exists():
+        return []
     with open_db(path) as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
     return [task_from_row(row) for row in rows]
@@ -72,9 +74,13 @@ def import_json(json_path: Path, db_path: Path = DEFAULT_DB) -> int:
     """Migra un tasks.json viejo a la base. Devuelve cuántas tareas importó."""
     if not json_path.exists():
         raise ValueError(f"No existe el archivo {json_path}.")
+    if not json_path.is_file():
+        raise ValueError(f"La ruta {json_path} no es un archivo regular.")
 
     try:
         raw = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"No se pudo leer {json_path}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"El archivo {json_path} no contiene JSON válido.") from exc
 

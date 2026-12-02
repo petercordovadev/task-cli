@@ -24,6 +24,9 @@ class Task:
 
     def __post_init__(self) -> None:
         """Valida y normaliza los campos derivados, sin importar cómo se creó."""
+        self.title = self.title.strip()
+        if not self.title:
+            raise ValueError("El título no puede estar vacío.")
         if self.priority not in PRIORITIES:
             raise ValueError(
                 f"Prioridad inválida: {self.priority!r}. Opciones: {', '.join(PRIORITIES)}."
@@ -38,10 +41,17 @@ class Task:
             raw_tags = data.get("tags") or []
             if isinstance(raw_tags, str):
                 raw_tags = raw_tags.split(",")
+            raw_done = data.get("done", False)
+            if isinstance(raw_done, bool):
+                done = raw_done
+            elif isinstance(raw_done, int) and raw_done in (0, 1):
+                done = bool(raw_done)
+            else:
+                raise ValueError(f"Valor inválido para 'done': {raw_done!r}")
             return cls(
                 id=int(data["id"]),
                 title=str(data["title"]),
-                done=bool(data.get("done", False)),
+                done=done,
                 created_at=str(
                     data.get("created_at") or datetime.now().isoformat(timespec="seconds")
                 ),
@@ -65,9 +75,10 @@ def normalize_tags(tags: Iterable[str] | str | None) -> list[str]:
 
     cleaned: list[str] = []
     for tag in tags:
-        value = str(tag).strip().lower()
-        if value and value not in cleaned:
-            cleaned.append(value)
+        for part in str(tag).split(","):
+            value = part.strip().lower()
+            if value and value not in cleaned:
+                cleaned.append(value)
     return cleaned
 
 
@@ -160,6 +171,9 @@ def edit_task(
 
     if add_tag is not None:
         task.tags = normalize_tags([*task.tags, add_tag])
+
+    if clear_due and due_date is not None:
+        raise ValueError("No podés usar --due y --no-due al mismo tiempo.")
 
     if clear_due:
         task.due_date = None
